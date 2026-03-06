@@ -12,80 +12,102 @@ export const SpeechProvider = ({ children }) => {
   const [interimText, setInterimText] = useState('');
   const isListeningRef = useRef(false);
   const currentOnResult = useRef(null);
+  const unmountingRef = useRef(false);
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) return;
+    if (!SpeechRecognition) {
+      console.warn("❌ CRITICAL: SpeechRecognition API not supported. Use Chrome or Edge.");
+      return;
+    }
+
+    // Permission Reminder for different ports (like 5173 vs 3000)
+    console.info("ℹ️ INFO: If Microphone fails, click the Lock icon next to the URL and set Microphone to 'Allow'.");
+
+    // Safety: Cleanup any old instances before starting new ones (crucial for HMR/Strict Mode)
+    if (recognitionRef.current) {
+      try { recognitionRef.current.abort(); } catch (e) { }
+    }
 
     const recognition = new SpeechRecognition();
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
+    // Lower latency hint: use a simpler language if possible, but keep user preference
     recognition.lang = lang;
 
     recognition.onstart = () => {
-      console.log("Speech engine started");
+      console.log("🟢 ENGINE ACTIVE (lang:", lang, ")");
       setListening(true);
+      setInterimText('Listening...'); // Immediate UI feedback
     };
 
     recognition.onresult = (event) => {
       let finalTranscript = '';
       let currentInterim = '';
 
-      for (let i = event.resultIndex; i < event.results.length; ++i) {
-        const transcript = event.results[i][0].transcript;
-        if (event.results[i].isFinal) {
-          finalTranscript += transcript;
+      // Most robust way to capture ALL real-time fragments
+      for (let i = 0; i < event.results.length; ++i) {
+        const result = event.results[i];
+        if (result.isFinal) {
+          finalTranscript += result[0].transcript;
         } else {
-          currentInterim += transcript;
+          currentInterim += result[0].transcript;
         }
       }
 
-      // Update interim immediately in state
-      if (currentInterim !== undefined) {
-        setInterimText(currentInterim);
-      }
+      // Update UI immediately with ANY detected sound fragments
+      setInterimText(currentInterim || (finalTranscript ? '' : 'Listening...'));
 
-      if (finalTranscript) {
+      if (finalTranscript.trim()) {
+        console.log("📝 WORD DETECTED:", finalTranscript);
         if (currentOnResult.current) {
-          currentOnResult.current(finalTranscript);
+          currentOnResult.current(finalTranscript.trim());
         }
-        setInterimText(''); // Clear once final
       }
     };
 
     recognition.onerror = (event) => {
-      console.error("Speech recognition error:", event.error);
+      console.error("🔴 ENGINE ERROR:", event.error);
       if (event.error === 'not-allowed') {
+        setInterimText('Microphone blocked. Enable it in browser settings.');
+      } else if (event.error === 'no-speech') {
+        // Just clear interim if it timed out due to silence
+        setInterimText('Listening...');
+      } else {
+        setInterimText(`Error: ${event.error}`);
+      }
+
+      if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(event.error)) {
         isListeningRef.current = false;
         setListening(false);
       }
     };
 
     recognition.onend = () => {
-      console.log("Speech engine ended. Intent to listen:", isListeningRef.current);
+      if (unmountingRef.current) return;
+      console.log("⚪ ENGINE IDLE. Intent:", isListeningRef.current);
+
       if (isListeningRef.current) {
         try {
           recognition.start();
-        } catch (e) {
-          console.warn("Auto-restart failed:", e);
-        }
+        } catch (e) { }
       } else {
         setListening(false);
+        setInterimText('');
       }
     };
 
     recognitionRef.current = recognition;
 
     if (isListeningRef.current) {
-      try {
-        recognition.start();
-      } catch (e) { }
+      try { recognition.start(); } catch (e) { }
     }
 
     return () => {
+      unmountingRef.current = true;
       try {
-        recognition.stop();
+        recognition.abort();
       } catch (e) { }
     };
   }, [lang]);
@@ -108,8 +130,11 @@ export const SpeechProvider = ({ children }) => {
   }, [synth]);
 
   const startListening = useCallback((onResult) => {
-    if (!recognitionRef.current) return;
-    console.log("startListening called");
+    if (!recognitionRef.current) {
+      console.error("Speech Recognition not initialized");
+      return;
+    }
+    console.log("🎤 Mic Activation Requested...");
     currentOnResult.current = onResult;
     isListeningRef.current = true;
     setInterimText('');
@@ -117,22 +142,20 @@ export const SpeechProvider = ({ children }) => {
     try {
       recognitionRef.current.start();
     } catch (e) {
-      console.warn("Start failed - engine might already be running:", e);
+      console.warn("Engine already running.");
       setListening(true);
     }
   }, []);
 
   const stopListening = useCallback(() => {
-    console.log("stopListening called");
+    console.log("🛑 Mic Deactivation Requested...");
     isListeningRef.current = false;
     setListening(false);
     setInterimText('');
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
-      } catch (e) {
-        console.warn("Stop failed:", e);
-      }
+      } catch (e) { }
     }
   }, []);
 
