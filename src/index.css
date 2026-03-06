@@ -78,3 +78,14 @@ button {
 .animate-fade-in {
   animation: fade-in 0.4s ease-out forwards;
 }
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+.dot-pulse {
+  animation: pulse 0.8s infinite;
+  color: var(--accent-color);
+  font-weight: bold;
+}
